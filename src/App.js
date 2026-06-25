@@ -1,394 +1,594 @@
-// src/App.js — TOTLI Dashboard (mobile-first, full filter)
-import { useEffect, useMemo, useState, useCallback } from "react";
-import { apiGet, isInTelegram, API_BASE } from "./hooks/api";
-import { io } from "socket.io-client";
-import { LineChart, Line, XAxis, Tooltip, ResponsiveContainer, BarChart, Bar, PieChart, Pie, Cell, Legend } from "recharts";
+// Do'kon Web App — to'liq do'kon sayti
+import { useState, useEffect, useCallback } from "react";
 import "./global.css";
-import "./app.css";
 
-/* ── HELPERS ── */
-function toMoney(n) { return Number(n || 0).toLocaleString("uz-UZ"); }
-function todayISO() {
-  const d = new Date(), p = v => String(v).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-function monthStart() {
-  const d = new Date(); d.setDate(1);
-  const p = v => String(v).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-01`;
-}
-function yearStart() {
-  return `${new Date().getFullYear()}-01-01`;
-}
-function toISOStart(s) { const [y, m, d] = s.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d, 0, 0, 0)).toISOString(); }
-function toISOEnd(s) { const [y, m, d] = s.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d, 23, 59, 59, 999)).toISOString(); }
+const API = process.env.REACT_APP_API_BASE || "https://botpos-saas.onrender.com";
 
-const fmtT = new Intl.DateTimeFormat("uz-UZ", { timeZone: "Asia/Tashkent", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
-function fmtDate(iso) { if (!iso) return "-"; const d = new Date(iso); return isNaN(d) ? String(iso) : fmtT.format(d); }
-
-function useDebounce(v, d = 350) {
-  const [s, set] = useState(v);
-  useEffect(() => { const t = setTimeout(() => set(v), d); return () => clearTimeout(t); }, [v, d]);
-  return s;
+function getShopId() {
+    return new URLSearchParams(window.location.search).get("shop") || "";
 }
 
-/* ── EXPENSE CATEGORIES ── */
-const EXP_CATS = [
-  { key: "all", label: "Hammasi", color: "#f7c948" },
-  { key: "other", label: "Proche", color: "#a78bfa" },
-  { key: "rent", label: "Arenda", color: "#4d9fff" },
-  { key: "electric", label: "Elektr", color: "#22d3ee" },
-  { key: "supplier", label: "Firma", color: "#fb923c" },
-  { key: "cashbox", label: "Kapilka", color: "#22d47a" },
-  { key: "worker", label: "Ishchi", color: "#f472b6" },
-  { key: "lunch", label: "Abet", color: "#84cc16" },
-  { key: "taxi", label: "Taksi", color: "#facc15" },
-  { key: "master", label: "Usta", color: "#f87171" },
-  { key: "bank_tax", label: "Bank", color: "#818cf8" },
-];
+function money(n) { return Number(n || 0).toLocaleString("uz-UZ"); }
 
-/* ── PERIOD PRESETS ── */
-const PERIODS = [
-  { id: "today", label: "Bugun", from: todayISO, to: todayISO },
-  { id: "month", label: "Oy", from: monthStart, to: todayISO },
-  { id: "year", label: "Yil", from: yearStart, to: todayISO },
-  { id: "custom", label: "Sana", from: null, to: null },
-];
+// ─── IKONLAR ─────────────────────────────────────────────────────────────────
+const Icon = {
+    cart:  "🛒", phone: "📞", back:  "←",  plus: "+",
+    minus: "−",  close: "✕",  ok:    "✓",  shop: "🏪",
+};
 
-/* ── CUSTOM TOOLTIP ── */
-function CTooltip({ active, payload, label }) {
-  if (!active || !payload?.length) return null;
-  return (
-    <div style={{ background: "#1a1f2e", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 10, padding: "8px 12px", fontSize: 12, fontFamily: "JetBrains Mono,monospace" }}>
-      <div style={{ color: "rgba(240,242,248,0.5)", marginBottom: 4 }}>{label}:00</div>
-      {payload.map((p, i) => (
-        <div key={i} style={{ color: p.color, fontWeight: 600 }}>{p.name}: {toMoney(p.value)}</div>
-      ))}
-    </div>
-  );
+// ─── RANG PALITRA ─────────────────────────────────────────────────────────────
+const C = {
+    bg:      "#f7f8fa",
+    surface: "#ffffff",
+    border:  "#eaedf2",
+    gold:    "#f5a623",
+    dark:    "#0f1117",
+    text:    "#1a1d27",
+    text2:   "#6b7280",
+    text3:   "#9ca3af",
+    red:     "#ef4444",
+    green:   "#16a34a",
+    shadow:  "0 2px 12px rgba(0,0,0,0.08)",
+    shadowH: "0 4px 20px rgba(0,0,0,0.12)",
+};
+
+// ─── HOOKS ────────────────────────────────────────────────────────────────────
+function useShop(shopId) {
+    const [shop,    setShop]    = useState(null);
+    const [catalog, setCatalog] = useState([]);
+    const [error,   setError]   = useState("");
+    const [loading, setLoading] = useState(true);
+
+    useEffect(() => {
+        if (!shopId) { setError("Shop ID yo'q"); setLoading(false); return; }
+        Promise.all([
+            fetch(`${API}/api/webapp/${shopId}`).then(r => r.json()),
+            fetch(`${API}/api/webapp/${shopId}/catalog`).then(r => r.json()),
+        ]).then(([s, c]) => {
+            if (!s.ok) { setError(s.error || "Do'kon topilmadi"); return; }
+            setShop(s.data);
+            setCatalog(c.ok ? c.data : []);
+        }).catch(() => setError("Server bilan aloqa yo'q"))
+          .finally(() => setLoading(false));
+    }, [shopId]);
+
+    return { shop, catalog, error, loading };
 }
 
-/* ═══════════ APP ═══════════ */
+// ─── CART LOGIC ──────────────────────────────────────────────────────────────
+function useCart() {
+    const [items, setItems] = useState([]);
+
+    const add = useCallback((product) => {
+        setItems(prev => {
+            const ex = prev.find(it => it._id === product._id);
+            if (ex) return prev.map(it => it._id === product._id
+                ? { ...it, qty: it.qty + 1 } : it);
+            return [...prev, { ...product, qty: 1 }];
+        });
+    }, []);
+
+    const inc = useCallback((id) => {
+        setItems(prev => prev.map(it => it._id === id ? { ...it, qty: it.qty + 1 } : it));
+    }, []);
+
+    const dec = useCallback((id) => {
+        setItems(prev => {
+            const updated = prev.map(it => it._id === id ? { ...it, qty: it.qty - 1 } : it);
+            return updated.filter(it => it.qty > 0);
+        });
+    }, []);
+
+    const clear = useCallback(() => setItems([]), []);
+    const total  = items.reduce((a, it) => a + it.price * it.qty, 0);
+    const count  = items.reduce((a, it) => a + it.qty, 0);
+    const getQty = (id) => items.find(it => it._id === id)?.qty || 0;
+
+    return { items, add, inc, dec, clear, total, count, getQty };
+}
+
+// ─── KOMPONENTLAR ─────────────────────────────────────────────────────────────
+
+function Navbar({ shop, cartCount, onCart }) {
+    if (!shop) return null;
+    return (
+        <nav style={{
+            position: "sticky", top: 0, zIndex: 100,
+            background: "#fff", borderBottom: `1px solid ${C.border}`,
+            padding: "0 16px", height: 56,
+            display: "flex", alignItems: "center", justifyContent: "space-between",
+            boxShadow: "0 1px 8px rgba(0,0,0,0.06)",
+        }}>
+            {/* Logo / Nom */}
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div style={{
+                    width: 36, height: 36, borderRadius: 10,
+                    background: C.gold, display: "flex",
+                    alignItems: "center", justifyContent: "center",
+                    fontSize: 18, fontWeight: 800, color: "#fff",
+                    flexShrink: 0,
+                }}>
+                    {shop.name?.[0]?.toUpperCase() || "S"}
+                </div>
+                <div>
+                    <div style={{ fontWeight: 700, fontSize: 15, color: C.text, lineHeight: 1.2 }}>
+                        {shop.name}
+                    </div>
+                    <div style={{ fontSize: 11, color: C.text3 }}>Onlayn do'kon</div>
+                </div>
+            </div>
+
+            {/* O'ng: tel + cart */}
+            <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                {shop.phone && (
+                    <a href={`tel:${shop.phone}`} style={{
+                        width: 36, height: 36, borderRadius: 10,
+                        background: C.bg, border: `1px solid ${C.border}`,
+                        display: "flex", alignItems: "center", justifyContent: "center",
+                        fontSize: 18, textDecoration: "none",
+                    }}>📞</a>
+                )}
+                <button onClick={onCart} style={{
+                    position: "relative", width: 36, height: 36,
+                    borderRadius: 10, background: C.dark,
+                    border: "none", cursor: "pointer",
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    fontSize: 18,
+                }}>
+                    🛒
+                    {cartCount > 0 && (
+                        <span style={{
+                            position: "absolute", top: -4, right: -4,
+                            width: 18, height: 18, borderRadius: "50%",
+                            background: C.gold, color: "#fff",
+                            fontSize: 10, fontWeight: 700,
+                            display: "flex", alignItems: "center", justifyContent: "center",
+                        }}>{cartCount}</span>
+                    )}
+                </button>
+            </div>
+        </nav>
+    );
+}
+
+function Banner({ url }) {
+    const [custom, setCustom] = useState(url || "");
+
+    if (!custom) {
+        return (
+            <div style={{
+                margin: "16px 16px 0",
+                height: 180,
+                borderRadius: 16,
+                background: `linear-gradient(135deg, ${C.dark} 0%, #1e2840 100%)`,
+                display: "flex", alignItems: "center", justifyContent: "center",
+                flexDirection: "column", gap: 8, color: "#fff",
+            }}>
+                <span style={{ fontSize: 36 }}>🛍</span>
+                <span style={{ fontSize: 15, fontWeight: 600, opacity: .8 }}>Xush kelibsiz!</span>
+                <span style={{ fontSize: 12, opacity: .4 }}>Eng sifatli mahsulotlar</span>
+            </div>
+        );
+    }
+
+    return (
+        <div style={{ margin: "16px 16px 0", borderRadius: 16, overflow: "hidden", height: 180 }}>
+            <img src={custom} alt="banner" style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                onError={() => setCustom("")}/>
+        </div>
+    );
+}
+
+function CategoryTabs({ catalog, active, onChange }) {
+    return (
+        <div style={{
+            display: "flex", gap: 8, overflowX: "auto",
+            padding: "16px 16px 4px",
+            WebkitOverflowScrolling: "touch",
+            scrollbarWidth: "none",
+        }}>
+            {catalog.map(cat => (
+                <button key={cat.category} onClick={() => onChange(cat.category)} style={{
+                    flexShrink: 0,
+                    padding: "8px 16px",
+                    borderRadius: 99,
+                    fontSize: 13,
+                    fontWeight: active === cat.category ? 700 : 500,
+                    background: active === cat.category ? C.dark : C.surface,
+                    color:      active === cat.category ? "#fff" : C.text2,
+                    border:     active === cat.category ? "none" : `1px solid ${C.border}`,
+                    cursor: "pointer",
+                    transition: "all .15s",
+                    whiteSpace: "nowrap",
+                }}>
+                    {cat.emoji} {cat.category}
+                </button>
+            ))}
+        </div>
+    );
+}
+
+function ProductCard({ product, qty, onAdd, onInc, onDec, onClick }) {
+    return (
+        <div style={{
+            background: C.surface,
+            borderRadius: 14,
+            overflow: "hidden",
+            boxShadow: C.shadow,
+            cursor: "pointer",
+            transition: "transform .15s, box-shadow .15s",
+        }}
+            onClick={onClick}
+        >
+            {/* Rasm */}
+            <div style={{
+                height: 140, background: C.bg,
+                display: "flex", alignItems: "center", justifyContent: "center",
+                fontSize: 48, position: "relative",
+            }}>
+                {product.imageUrl
+                    ? <img src={product.imageUrl} alt={product.name}
+                        style={{ width: "100%", height: "100%", objectFit: "cover" }}/>
+                    : <span>{product.emoji || "🛍"}</span>
+                }
+            </div>
+
+            {/* Info */}
+            <div style={{ padding: "10px 12px 12px" }}>
+                <div style={{ fontWeight: 600, fontSize: 13, color: C.text, marginBottom: 2, lineHeight: 1.3 }}>
+                    {product.name}
+                </div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: C.dark, marginBottom: 10 }}>
+                    {money(product.price)} <span style={{ fontSize: 11, color: C.text3, fontWeight: 400 }}>so'm</span>
+                </div>
+
+                {/* + / − tugmalar */}
+                {qty === 0 ? (
+                    <button onClick={e => { e.stopPropagation(); onAdd(product); }} style={{
+                        width: "100%", padding: "8px",
+                        borderRadius: 8, background: C.dark,
+                        color: "#fff", fontWeight: 700,
+                        fontSize: 13, border: "none", cursor: "pointer",
+                    }}>
+                        Savatga +
+                    </button>
+                ) : (
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <button onClick={e => { e.stopPropagation(); onDec(product._id); }} style={{
+                            width: 34, height: 34, borderRadius: 8,
+                            background: C.bg, border: `1px solid ${C.border}`,
+                            fontSize: 18, cursor: "pointer", display: "flex",
+                            alignItems: "center", justifyContent: "center",
+                        }}>−</button>
+                        <span style={{ flex: 1, textAlign: "center", fontWeight: 700, fontSize: 14 }}>{qty}</span>
+                        <button onClick={e => { e.stopPropagation(); onInc(product._id); }} style={{
+                            width: 34, height: 34, borderRadius: 8,
+                            background: C.dark, border: "none",
+                            color: "#fff", fontSize: 18, cursor: "pointer",
+                            display: "flex", alignItems: "center", justifyContent: "center",
+                        }}>+</button>
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}
+
+function ProductGrid({ items, cart }) {
+    return (
+        <div style={{
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr",
+            gap: 12,
+            padding: "12px 16px 100px",
+        }}>
+            {items.map(p => (
+                <ProductCard
+                    key={p._id} product={p}
+                    qty={cart.getQty(p._id)}
+                    onAdd={cart.add}
+                    onInc={cart.inc}
+                    onDec={cart.dec}
+                    onClick={() => {}}
+                />
+            ))}
+        </div>
+    );
+}
+
+function CartSheet({ cart, shopId, onClose, onSuccess }) {
+    const [step,    setStep]    = useState("cart"); // cart | form | done
+    const [name,    setName]    = useState("");
+    const [phone,   setPhone]   = useState("");
+    const [note,    setNote]    = useState("");
+    const [loading, setLoading] = useState(false);
+    const [err,     setErr]     = useState("");
+
+    async function placeOrder() {
+        if (!name.trim()) { setErr("Ism kiriting"); return; }
+        if (!phone.trim()) { setErr("Telefon kiriting"); return; }
+        setLoading(true); setErr("");
+        try {
+            const body = {
+                clientName:  name.trim(),
+                clientPhone: phone.trim(),
+                clientNote:  note.trim(),
+                items: cart.items.map(it => ({
+                    productId: it._id,
+                    name:      it.name,
+                    price:     it.price,
+                    qty:       it.qty,
+                })),
+            };
+            const r = await fetch(`${API}/api/webapp/${shopId}/orders`, {
+                method:  "POST",
+                headers: { "Content-Type": "application/json" },
+                body:    JSON.stringify(body),
+            });
+            const d = await r.json();
+            if (!d.ok) throw new Error(d.error);
+            cart.clear();
+            setStep("done");
+        } catch (e) {
+            setErr(e.message || "Xato yuz berdi");
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    return (
+        <div style={{
+            position: "fixed", inset: 0, zIndex: 200,
+            background: "rgba(0,0,0,0.5)",
+            display: "flex", alignItems: "flex-end",
+        }} onClick={onClose}>
+            <div style={{
+                width: "100%",
+                background: C.surface,
+                borderRadius: "20px 20px 0 0",
+                maxHeight: "90vh", overflow: "hidden",
+                display: "flex", flexDirection: "column",
+            }} onClick={e => e.stopPropagation()}>
+
+                {/* Handle */}
+                <div style={{ display: "flex", justifyContent: "center", padding: "10px 0 0" }}>
+                    <div style={{ width: 40, height: 4, borderRadius: 99, background: C.border }}/>
+                </div>
+
+                {/* Header */}
+                <div style={{
+                    display: "flex", justifyContent: "space-between", alignItems: "center",
+                    padding: "12px 20px 12px",
+                    borderBottom: `1px solid ${C.border}`,
+                }}>
+                    <div style={{ fontWeight: 700, fontSize: 17 }}>
+                        {step === "cart" ? `🛒 Savat (${cart.count})` :
+                         step === "form" ? "📋 Buyurtma" : "✅ Buyurtma berildi!"}
+                    </div>
+                    <button onClick={onClose} style={{
+                        width: 32, height: 32, borderRadius: 8,
+                        background: C.bg, border: `1px solid ${C.border}`,
+                        cursor: "pointer", fontSize: 14, color: C.text2,
+                    }}>✕</button>
+                </div>
+
+                <div style={{ overflowY: "auto", flex: 1, padding: "16px 20px 32px" }}>
+
+                    {/* SAVAT */}
+                    {step === "cart" && (
+                        <>
+                            {cart.items.map(it => (
+                                <div key={it._id} style={{
+                                    display: "flex", justifyContent: "space-between",
+                                    alignItems: "center", padding: "12px 0",
+                                    borderBottom: `1px solid ${C.border}`,
+                                }}>
+                                    <div style={{ flex: 1 }}>
+                                        <div style={{ fontWeight: 600, fontSize: 14 }}>{it.name}</div>
+                                        <div style={{ fontSize: 13, color: C.text2 }}>
+                                            {money(it.price)} × {it.qty}
+                                        </div>
+                                    </div>
+                                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                                        <button onClick={() => cart.dec(it._id)} style={{
+                                            width: 30, height: 30, borderRadius: 8,
+                                            background: C.bg, border: `1px solid ${C.border}`,
+                                            cursor: "pointer", fontSize: 16,
+                                        }}>−</button>
+                                        <span style={{ fontWeight: 700, minWidth: 20, textAlign: "center" }}>{it.qty}</span>
+                                        <button onClick={() => cart.inc(it._id)} style={{
+                                            width: 30, height: 30, borderRadius: 8,
+                                            background: C.dark, border: "none",
+                                            color: "#fff", cursor: "pointer", fontSize: 16,
+                                        }}>+</button>
+                                    </div>
+                                    <div style={{ minWidth: 80, textAlign: "right", fontWeight: 700, marginLeft: 12 }}>
+                                        {money(it.price * it.qty)} so'm
+                                    </div>
+                                </div>
+                            ))}
+
+                            <div style={{
+                                display: "flex", justifyContent: "space-between",
+                                padding: "14px 0", marginTop: 4,
+                            }}>
+                                <span style={{ fontWeight: 600 }}>Jami:</span>
+                                <span style={{ fontWeight: 800, fontSize: 18 }}>{money(cart.total)} so'm</span>
+                            </div>
+
+                            <button onClick={() => setStep("form")} style={{
+                                width: "100%", padding: "14px",
+                                borderRadius: 12, background: C.dark,
+                                color: "#fff", fontWeight: 700,
+                                fontSize: 15, border: "none", cursor: "pointer",
+                                marginTop: 8,
+                            }}>
+                                Buyurtma berish →
+                            </button>
+                        </>
+                    )}
+
+                    {/* FORMA */}
+                    {step === "form" && (
+                        <>
+                            {[
+                                ["Ism Familya *", name,  setName,  "Azimjon Mirzo",   "text"],
+                                ["Telefon *",     phone, setPhone, "+998 90 123 45 67","tel"],
+                                ["Izoh (ixtiyoriy)", note, setNote, "Manzil, vaqt...", "text"],
+                            ].map(([label, val, setter, ph, type]) => (
+                                <div key={label} style={{ marginBottom: 14 }}>
+                                    <label style={{ display: "block", fontSize: 12, color: C.text2,
+                                        marginBottom: 6, fontWeight: 500 }}>{label}</label>
+                                    <input type={type} value={val}
+                                        onChange={e => setter(e.target.value)}
+                                        placeholder={ph}
+                                        style={{
+                                            width: "100%", padding: "12px 14px",
+                                            borderRadius: 10, fontSize: 14,
+                                            border: `1px solid ${C.border}`,
+                                            background: C.bg, color: C.text,
+                                            boxSizing: "border-box",
+                                        }}/>
+                                </div>
+                            ))}
+
+                            {err && (
+                                <div style={{
+                                    background: "#fef2f2", color: C.red,
+                                    borderRadius: 8, padding: "10px 14px",
+                                    fontSize: 13, marginBottom: 12,
+                                }}>{err}</div>
+                            )}
+
+                            {/* Buyurtma qisqacha */}
+                            <div style={{
+                                background: C.bg, borderRadius: 10,
+                                padding: "12px 14px", marginBottom: 16,
+                                fontSize: 13, color: C.text2,
+                            }}>
+                                {cart.items.map(it => (
+                                    <div key={it._id} style={{ display: "flex", justifyContent: "space-between" }}>
+                                        <span>{it.name} x{it.qty}</span>
+                                        <span>{money(it.price * it.qty)} so'm</span>
+                                    </div>
+                                ))}
+                                <div style={{ borderTop: `1px solid ${C.border}`, marginTop: 8,
+                                    paddingTop: 8, fontWeight: 700, color: C.text,
+                                    display: "flex", justifyContent: "space-between" }}>
+                                    <span>Jami</span>
+                                    <span>{money(cart.total)} so'm</span>
+                                </div>
+                            </div>
+
+                            <button onClick={placeOrder} disabled={loading} style={{
+                                width: "100%", padding: "14px",
+                                borderRadius: 12, background: C.dark,
+                                color: "#fff", fontWeight: 700,
+                                fontSize: 15, border: "none",
+                                cursor: loading ? "not-allowed" : "pointer",
+                                opacity: loading ? .7 : 1,
+                            }}>
+                                {loading ? "⏳ Yuborilmoqda..." : "✅ Buyurtmani tasdiqlash"}
+                            </button>
+                        </>
+                    )}
+
+                    {/* DONE */}
+                    {step === "done" && (
+                        <div style={{ textAlign: "center", padding: "24px 0" }}>
+                            <div style={{ fontSize: 56, marginBottom: 16 }}>✅</div>
+                            <div style={{ fontWeight: 700, fontSize: 20, marginBottom: 8 }}>
+                                Buyurtma qabul qilindi!
+                            </div>
+                            <div style={{ color: C.text2, fontSize: 14, lineHeight: 1.6 }}>
+                                Do'kon egasi tez orada siz bilan bog'lanadi.
+                            </div>
+                            <button onClick={onClose} style={{
+                                marginTop: 24, padding: "12px 32px",
+                                borderRadius: 10, background: C.dark,
+                                color: "#fff", fontWeight: 600,
+                                fontSize: 14, border: "none", cursor: "pointer",
+                            }}>
+                                Davom etish
+                            </button>
+                        </div>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+}
+
+// ─── MAIN APP ─────────────────────────────────────────────────────────────────
 export default function App() {
-  const [period, setPeriod] = useState("today");
-  const [from, setFrom] = useState(todayISO());
-  const [to, setTo] = useState(todayISO());
-  const [expCat, setExpCat] = useState("all");
-  const [viewMode, setViewMode] = useState("list"); // list|chart
-  const [tab, setTab] = useState("all");  // all|sale|expense
+    const shopId = getShopId();
+    const { shop, catalog, error, loading } = useShop(shopId);
+    const cart    = useCart();
+    const [activecat, setActivecat] = useState("");
+    const [showCart,  setShowCart]  = useState(false);
 
-  const debFrom = useDebounce(from);
-  const debTo = useDebounce(to);
+    useEffect(() => {
+        if (catalog.length && !activecat) setActivecat(catalog[0].category);
+    }, [catalog]);
 
-  const [cards, setCards] = useState(null);
-  const [sales, setSales] = useState([]);
-  const [expenses, setExpenses] = useState([]);
-  const [todayLine, setTodayLine] = useState([]);
-  const [yesterLine, setYesterLine] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [err, setErr] = useState("");
-  const [unauth, setUnauth] = useState(false);
-  const [liveFlash, setLiveFlash] = useState(false);
+    // Active kategoriya mahsulotlari
+    const activeProducts = catalog.find(c => c.category === activecat)?.items || [];
 
-  const blocked = useMemo(() => {
-    const h = window.location.hostname;
-    const isLocal = h === "localhost" || h === "127.0.0.1" || h.endsWith(".ngrok-free.app");
-    if (unauth) return true;
-    return !(isInTelegram() || isLocal);
-  }, [unauth]);
-
-  /* ── LOAD ── */
-  const loadAll = useCallback(async (f, t) => {
-    setLoading(true); setErr("");
-    try {
-      const _f = f ?? from, _t = t ?? to;
-      const q = `from=${encodeURIComponent(toISOStart(_f))}&to=${encodeURIComponent(toISOEnd(_t))}`;
-      const catQ = expCat !== "all" ? `&categoryKey=${expCat}` : "";
-      const [rep, act, ch] = await Promise.all([
-        apiGet(`/dashboard/summary?${q}`),
-        apiGet(`/dashboard/activity?${q}${catQ}`),
-        apiGet(`/dashboard/chart?${q}`),
-      ]);
-      setCards(rep.cards);
-      setSales(act.sales || []);
-      setExpenses(act.expenses || []);
-      setTodayLine(ch.today || []);
-      setYesterLine(ch.yesterday || []);
-    } catch (e) {
-      const msg = e?.message || "Xatolik";
-      if (msg.includes("UNAUTHORIZED") || msg.includes("401") || msg.includes("FORBIDDEN") || msg.includes("403")) setUnauth(true);
-      setErr(msg);
-    } finally { setLoading(false); }
-  }, [from, to, expCat]);
-
-  /* ── PERIOD CHANGE ── */
-  const applyPeriod = useCallback((pid) => {
-    setPeriod(pid);
-    if (pid === "custom") return;
-    const p = PERIODS.find(x => x.id === pid);
-    if (p) { const f = p.from(), t = p.to(); setFrom(f); setTo(t); loadAll(f, t); }
-  }, [loadAll]);
-
-  /* ── INIT ── */
-  useEffect(() => {
-    if (blocked) return;
-    window.Telegram?.WebApp?.ready?.();
-    window.Telegram?.WebApp?.expand?.();
-    loadAll();
-    const s = io(API_BASE, { transports: ["websocket"], withCredentials: true });
-    s.on("refresh", () => { setLiveFlash(true); setTimeout(() => setLiveFlash(false), 1200); loadAll(); });
-    s.on("dash:update", () => loadAll());
-    return () => s.close();
-  }, [blocked]);
-
-  useEffect(() => { if (!blocked) loadAll(debFrom, debTo); }, [debFrom, debTo, expCat]);
-
-  /* ── FILTERED LISTS ── */
-  const mixed = useMemo(() => {
-    const s = sales.map(o => ({ type: "sale", at: new Date(o.createdAt).getTime(), ...o, money: o.paidTotal ?? o.total ?? 0 }));
-    const e = expenses
-      .filter(x => expCat === "all" || x.categoryKey === expCat)
-      .map(x => ({ type: "expense", at: new Date(x.createdAt).getTime(), ...x, money: x.amount ?? 0 }));
-    const src = tab === "sale" ? s : tab === "expense" ? e : [...s, ...e];
-    return src.sort((a, b) => b.at - a.at).slice(0, 60);
-  }, [sales, expenses, expCat, tab]);
-
-  /* ── PIE DATA ── */
-  const pieData = useMemo(() => {
-    const map = {};
-    expenses.forEach(x => {
-      const k = x.categoryKey || "other";
-      map[k] = (map[k] || 0) + Number(x.amount || 0);
-    });
-    return Object.entries(map).map(([k, v]) => {
-      const cat = EXP_CATS.find(c => c.key === k) || { label: k, color: "#888" };
-      return { name: cat.label, value: v, color: cat.color };
-    }).sort((a, b) => b.value - a.value);
-  }, [expenses]);
-
-  const chartData = useMemo(() => {
-    const map = new Map();
-    (todayLine || []).forEach(t => map.set(t.hour, { hour: t.hour, bugun: t.value, kecha: 0 }));
-    (yesterLine || []).forEach(y => {
-      const c = map.get(y.hour) || { hour: y.hour, bugun: 0, kecha: 0 };
-      c.kecha = y.value; map.set(y.hour, c);
-    });
-    return Array.from(map.values()).sort((a, b) => Number(a.hour) - Number(b.hour));
-  }, [todayLine, yesterLine]);
-
-  if (blocked) return (
-    <div className="db-block">
-      <div className="db-block__inner">
-        <div className="db-block__icon">🔒</div>
-        <div className="db-block__title">Kirish cheklangan</div>
-        <div className="db-block__text">Ruxsat olish uchun administratorga murojaat qiling</div>
-        <a href="https://t.me/Azimjon_M" className="db-block__link">@Azimjon_M</a>
-      </div>
-    </div>
-  );
-
-  return (
-    <div className="db-root">
-      {/* ── LIVE FLASH ── */}
-      {liveFlash && <div className="db-live-flash" />}
-
-      {/* ── HEADER ── */}
-      <header className="db-header">
-        <div className="db-header__logo">
-          <span className="db-header__dot" />
-          <span className="db-header__name">totli</span>
+    if (loading) return (
+        <div style={{ height: "100vh", display: "flex", alignItems: "center",
+            justifyContent: "center", flexDirection: "column", gap: 12,
+            background: C.bg, color: C.text2 }}>
+            <div style={{ fontSize: 32 }}>🛍</div>
+            <div style={{ fontSize: 14 }}>Yuklanmoqda...</div>
         </div>
-        <div className="db-header__live">
-          <span className="db-live-dot" />
-          <span>jonli</span>
+    );
+
+    if (error) return (
+        <div style={{ height: "100vh", display: "flex", alignItems: "center",
+            justifyContent: "center", flexDirection: "column", gap: 12,
+            background: C.bg, color: C.text }}>
+            <div style={{ fontSize: 48 }}>😕</div>
+            <div style={{ fontWeight: 700, fontSize: 18 }}>Do'kon topilmadi</div>
+            <div style={{ color: C.text2, fontSize: 14 }}>{error}</div>
         </div>
-      </header>
+    );
 
-      {/* ── PERIOD TABS ── */}
-      <div className="db-periods">
-        {PERIODS.map(p => (
-          <button key={p.id} className={`db-period${period === p.id ? " is-on" : ""}`} onClick={() => applyPeriod(p.id)}>
-            {p.label}
-          </button>
-        ))}
-      </div>
+    return (
+        <div style={{ background: C.bg, minHeight: "100vh",
+            fontFamily: "'Inter', -apple-system, sans-serif", color: C.text }}>
 
-      {/* ── CUSTOM DATE ── */}
-      {period === "custom" && (
-        <div className="db-dates fadeUp">
-          <input type="date" className="db-date-input" value={from} onChange={e => setFrom(e.target.value)} />
-          <span className="db-date-sep">→</span>
-          <input type="date" className="db-date-input" value={to} onChange={e => setTo(e.target.value)} />
-        </div>
-      )}
+            <Navbar shop={shop} cartCount={cart.count} onCart={() => setShowCart(true)} />
+            <Banner url={shop?.bannerUrl} />
+            <CategoryTabs catalog={catalog} active={activecat} onChange={setActivecat} />
+            <ProductGrid items={activeProducts} cart={cart} />
 
-      {err && <div className="db-err fadeUp">⚠ {err}</div>}
-
-      {/* ── CARDS ── */}
-      <div className="db-cards">
-        <CardItem icon="💰" label="Tushgan" value={toMoney(cards?.soldTotal)} color="green" loading={loading} />
-        <CardItem icon="💸" label="Chiqim" value={toMoney(cards?.expenseSum)} color="red" loading={loading} />
-        <CardItem icon="🏦" label="Balans" value={toMoney(cards?.balance)} color="gold" loading={loading} wide />
-        <CardItem icon="📌" label="Qarz" value={toMoney(cards?.customerDebt)} color="orange" loading={loading} />
-        <CardItem icon="🏭" label="Firmaga" value={toMoney(cards?.supplierDebt)} color="purple" loading={loading} />
-      </div>
-
-      {/* ── CHART BLOCK ── */}
-      <div className="db-section">
-        <div className="db-section__head">
-          <span className="db-section__title">Soatbay tushum</span>
-          <div className="db-legend">
-            <span className="db-legend__dot" style={{ background: "#f7c948" }} />bugun
-            <span className="db-legend__dot" style={{ background: "#4d9fff", marginLeft: 8 }} />kecha
-          </div>
-        </div>
-        <div className="db-chart-wrap">
-          <ResponsiveContainer width="100%" height={150}>
-            <LineChart data={chartData} margin={{ top: 4, right: 4, left: -24, bottom: 0 }}>
-              <XAxis dataKey="hour" tick={{ fontSize: 10, fill: "rgba(240,242,248,0.4)", fontFamily: "JetBrains Mono" }} tickLine={false} axisLine={false} />
-              <Tooltip content={<CTooltip />} />
-              <Line type="monotone" dataKey="bugun" stroke="#f7c948" strokeWidth={2} dot={false} name="bugun" />
-              <Line type="monotone" dataKey="kecha" stroke="#4d9fff" strokeWidth={1.5} dot={false} strokeDasharray="4 3" name="kecha" />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
-
-      {/* ── EXPENSE PIE ── */}
-      {pieData.length > 0 && (
-        <div className="db-section">
-          <div className="db-section__head">
-            <span className="db-section__title">Chiqim toifalari</span>
-          </div>
-          <div className="db-chart-wrap" style={{ paddingBottom: 0 }}>
-            <ResponsiveContainer width="100%" height={180}>
-              <PieChart>
-                <Pie data={pieData} cx="50%" cy="50%" innerRadius={48} outerRadius={72} dataKey="value" paddingAngle={3}>
-                  {pieData.map((e, i) => <Cell key={i} fill={e.color} stroke="none" />)}
-                </Pie>
-                <Tooltip formatter={(v) => `${toMoney(v)} so'm`} contentStyle={{ background: "#1a1f2e", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 10, fontSize: 12, fontFamily: "JetBrains Mono" }} />
-                <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 11, fontFamily: "Outfit" }} />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      )}
-
-      {/* ── ACTIVITY LIST ── */}
-      <div className="db-section">
-        <div className="db-section__head">
-          <span className="db-section__title">Harakatlar</span>
-          <button className="db-view-toggle" onClick={() => setViewMode(v => v === "list" ? "chart" : "list")}>
-            {viewMode === "list" ? "📊" : "📋"}
-          </button>
-        </div>
-
-        {/* ── TAB FILTER ── */}
-        <div className="db-tabs">
-          {["all", "sale", "expense"].map(t => (
-            <button key={t} className={`db-tab${tab === t ? " is-on" : ""}`} onClick={() => setTab(t)}>
-              {t === "all" ? "Barchasi" : t === "sale" ? "Sotuvlar" : "Chiqimlar"}
-            </button>
-          ))}
-        </div>
-
-        {/* ── CATEGORY FILTER (expense only) ── */}
-        {(tab === "expense" || tab === "all") && (
-          <div className="db-cats">
-            {EXP_CATS.map(c => (
-              <button key={c.key} className={`db-cat${expCat === c.key ? " is-on" : ""}`}
-                style={expCat === c.key ? { borderColor: c.color, background: `${c.color}18`, color: c.color } : {}}
-                onClick={() => setExpCat(c.key)}>
-                {c.label}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* ── BAR CHART MODE ── */}
-        {viewMode === "chart" && (
-          <div className="db-chart-wrap fadeUp">
-            <ResponsiveContainer width="100%" height={160}>
-              <BarChart data={chartData} margin={{ top: 4, right: 4, left: -24, bottom: 0 }} barCategoryGap="30%">
-                <XAxis dataKey="hour" tick={{ fontSize: 10, fill: "rgba(240,242,248,0.4)" }} tickLine={false} axisLine={false} />
-                <Tooltip content={<CTooltip />} />
-                <Bar dataKey="bugun" fill="#f7c948" radius={[4, 4, 0, 0]} name="bugun" />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        )}
-
-        {/* ── LIST ── */}
-        {viewMode === "list" && (
-          <div className="db-list">
-            {loading && [0, 1, 2, 3, 4].map(i => (
-              <div key={i} className="db-row sk-row">
-                <span className="sk" style={{ width: 36, height: 36, borderRadius: 10 }} />
-                <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
-                  <span className="sk" style={{ width: "55%", height: 12 }} />
-                  <span className="sk" style={{ width: "35%", height: 10 }} />
+            {/* Savat pastki tugma */}
+            {cart.count > 0 && !showCart && (
+                <div style={{
+                    position: "fixed", bottom: 20, left: 16, right: 16, zIndex: 50,
+                }}>
+                    <button onClick={() => setShowCart(true)} style={{
+                        width: "100%", padding: "15px 20px",
+                        borderRadius: 14, background: C.dark,
+                        color: "#fff", fontWeight: 700, fontSize: 15,
+                        border: "none", cursor: "pointer",
+                        display: "flex", justifyContent: "space-between", alignItems: "center",
+                        boxShadow: "0 4px 20px rgba(0,0,0,0.3)",
+                    }}>
+                        <span>🛒 Savat — {cart.count} ta</span>
+                        <span>{money(cart.total)} so'm →</span>
+                    </button>
                 </div>
-                <span className="sk" style={{ width: 70, height: 20, borderRadius: 8 }} />
-              </div>
-            ))}
-            {!loading && mixed.length === 0 && (
-              <div className="db-empty">Hozircha ma'lumot yo'q</div>
             )}
-            {!loading && mixed.map((x, i) => (
-              <div key={`${x.type}-${x._id || i}`} className={`db-row db-row--${x.type} fadeUp`} style={{ animationDelay: `${i * 0.03}s` }}>
-                <div className="db-row__icon">
-                  {x.type === "sale" ? "🧁" : "💸"}
-                </div>
-                <div className="db-row__body">
-                  <div className="db-row__title">
-                    {x.type === "sale"
-                      ? (x.items?.map(it => it.name).join(", ").slice(0, 28) || "Sotuv")
-                      : (getCatLabel(x.categoryKey) + (x.title && x.title !== getCatLabel(x.categoryKey) ? ` · ${x.title}` : "")).slice(0, 28)
-                    }
-                  </div>
-                  <div className="db-row__meta">
-                    {x.type === "sale"
-                      ? <><span className="db-row__who">{x.seller?.tgName || "-"}</span><span className="db-row__time">{fmtDate(x.createdAt)}</span></>
-                      : <><span className="db-row__who">{x.spender?.tgName || "-"}</span><span className="db-row__time">{fmtDate(x.createdAt)}</span></>
-                    }
-                  </div>
-                  {x.type === "sale" && x.debtTotal > 0 && (
-                    <div className="db-row__debt">qarz: {toMoney(x.debtTotal)} so'm</div>
-                  )}
-                </div>
-                <div className={`db-row__money db-row__money--${x.type}`}>
-                  {x.type === "sale" ? "+" : "-"}{toMoney(x.money)}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
 
-      <div style={{ height: 24 }} />
-    </div>
-  );
-}
-
-/* ── HELPERS ── */
-function getCatLabel(key) {
-  return EXP_CATS.find(c => c.key === key)?.label || key || "Boshqa";
-}
-
-function CardItem({ icon, label, value, color, loading, wide }) {
-  return (
-    <div className={`db-card db-card--${color}${wide ? " db-card--wide" : ""}`}>
-      {loading ? (
-        <>
-          <span className="sk" style={{ width: 28, height: 10, borderRadius: 6 }} />
-          <span className="sk" style={{ width: "70%", height: 20, borderRadius: 8, marginTop: 6 }} />
-        </>
-      ) : (
-        <>
-          <div className="db-card__label">{icon} {label}</div>
-          <div className="db-card__value">{value} <span>so'm</span></div>
-        </>
-      )}
-    </div>
-  );
+            {showCart && (
+                <CartSheet
+                    cart={cart}
+                    shopId={shopId}
+                    onClose={() => setShowCart(false)}
+                    onSuccess={() => setShowCart(false)}
+                />
+            )}
+        </div>
+    );
 }
