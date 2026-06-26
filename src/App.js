@@ -645,7 +645,18 @@ function CartSheet({ cart, shopId, C, onClose }) {
 }
 
 // ─── MAIN ────────────────────────────────────────────────────────────────────
+import Check from './pages/Check';
+import { useEffect } from 'react';
+
+// /check?id=...&shop=... sahifasini aniqlash
+function isCheckPage() {
+  return window.location.pathname === '/check' ||
+         new URLSearchParams(window.location.search).get('id') !== null;
+}
+
 export default function App() {
+  if (isCheckPage()) return <Check/>;
+
   const shopId = getShopId();
   const { shop, catalog, loading, error } = useShop(shopId);
   const cart     = useCart();
