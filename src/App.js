@@ -10,6 +10,24 @@ const API = process.env.REACT_APP_API_BASE || "https://botpos-saas.onrender.com"
 
 // ─── UTILS ────────────────────────────────────────────────────────────────────
 const money   = n  => Number(n || 0).toLocaleString("uz-UZ");
+
+// ─── TELEGRAM USER ────────────────────────────────────────────────────────────
+function getTgUser() {
+  try {
+    const tg = window.Telegram?.WebApp;
+    if (!tg) return null;
+    const u = tg.initDataUnsafe?.user;
+    if (!u) return null;
+    return {
+      id:         u.id,
+      firstName:  u.first_name  || "",
+      lastName:   u.last_name   || "",
+      username:   u.username    || "",
+      phone:      u.phone_number || "", // Telegram da telefon har doim bo'lmaydi
+      fullName:   [u.first_name, u.last_name].filter(Boolean).join(" "),
+    };
+  } catch { return null; }
+}
 const getShopId = () => {
   const p = new URLSearchParams(window.location.search);
   return p.get("shop") || p.get("shopId") || "";
@@ -661,8 +679,11 @@ function ProductDetail({ product, qty, C, onAdd, onInc, onDec, related, onRelate
 // ─── CART SHEET ───────────────────────────────────────────────────────────────
 function CartSheet({ cart, shopId, C, onClose }) {
   const [step,    setStep]    = useState("cart");
-  const [name,    setName]    = useState("");
-  const [phone,   setPhone]   = useState("");
+  // Telegram dan foydalanuvchi ma'lumotlarini olamiz
+  const tgUser = getTgUser();
+
+  const [name,    setName]    = useState(tgUser?.fullName || "");
+  const [phone,   setPhone]   = useState(tgUser?.phone   || "");
   const [note,    setNote]    = useState("");
   const [loading, setLoading] = useState(false);
   const [done,    setDone]    = useState(false);
@@ -852,6 +873,23 @@ function CartSheet({ cart, shopId, C, onClose }) {
                   textTransform:"uppercase", letterSpacing:.6 }}>
                   Ism Familya *
                 </label>
+                {/* Telegram ismi bo'lsa hint */}
+                {tgUser?.fullName && name === tgUser.fullName && (
+                  <div style={{ display:"flex", alignItems:"center", gap:6,
+                    marginBottom:7, padding:"5px 10px",
+                    background:`${C.accent}12`, borderRadius:8,
+                    border:`1px solid ${C.accent}30` }}>
+                    <span style={{ fontSize:13 }}>✈️</span>
+                    <span style={{ fontSize:11, color:C.muted }}>
+                      Telegram ismingizdan olindi
+                    </span>
+                    <button onClick={() => setName("")}
+                      style={{ marginLeft:"auto", background:"none", border:"none",
+                        cursor:"pointer", fontSize:11, color:C.muted, padding:0 }}>
+                      ✕ O'chirish
+                    </button>
+                  </div>
+                )}
                 <input
                   ref={nameRef}
                   type="text"
@@ -860,7 +898,11 @@ function CartSheet({ cart, shopId, C, onClose }) {
                   placeholder="Kamola Yusupova"
                   autoComplete="name"
                   style={{ ...inp,
-                    borderColor: err && !name ? C.accent : C.border }}
+                    borderColor: err && !name ? C.accent : C.border,
+                    ...(tgUser?.fullName && name===tgUser.fullName
+                      ? { borderColor:`${C.accent}60`, background:`${C.accent}06` }
+                      : {}),
+                  }}
                 />
               </div>
 
@@ -870,6 +912,24 @@ function CartSheet({ cart, shopId, C, onClose }) {
                   textTransform:"uppercase", letterSpacing:.6 }}>
                   Telefon *
                 </label>
+                {/* Telegram telefoni bo'lsa — yashil badge ko'rsatamiz */}
+                {tgUser?.phone && phone === tgUser.phone && (
+                  <div style={{ display:"flex", alignItems:"center", gap:6,
+                    marginBottom:7, padding:"5px 10px",
+                    background:`${C.accent}12`, borderRadius:8,
+                    border:`1px solid ${C.accent}30` }}>
+                    <span style={{ fontSize:13 }}>✈️</span>
+                    <span style={{ fontSize:11, color:C.muted }}>
+                      Telegram akkauntingizdan olindi
+                    </span>
+                    <button onClick={() => setPhone("")}
+                      style={{ marginLeft:"auto", background:"none", border:"none",
+                        cursor:"pointer", fontSize:11, color:C.muted,
+                        padding:0 }}>
+                      ✕ O'chirish
+                    </button>
+                  </div>
+                )}
                 <input
                   type="tel"
                   value={phone}
@@ -879,7 +939,11 @@ function CartSheet({ cart, shopId, C, onClose }) {
                   autoComplete="tel"
                   inputMode="tel"
                   style={{ ...inp,
-                    borderColor: err && !phone ? C.accent : C.border }}
+                    borderColor: err && !phone ? C.accent : C.border,
+                    ...(tgUser?.phone && phone===tgUser.phone
+                      ? { borderColor:`${C.accent}60`, background:`${C.accent}06` }
+                      : {}),
+                  }}
                 />
               </div>
 
