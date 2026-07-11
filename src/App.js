@@ -347,6 +347,99 @@ function Navbar({ shop, C, cartCount, onCart, onBack, title, searchQuery, onSear
   );
 }
 
+
+// ─── DELIVERY BANNER ──────────────────────────────────────────────────────────
+// Do'kon sozlamalarida: webApp.delivery = { free: true, minAmount: 0, text: "..." }
+// Agar delivery sozlanmagan bo'lsa — ko'rinmaydi
+function DeliveryBanner({ shop, C }) {
+  const [visible, setVisible] = useState(true);
+  const d = shop?.webApp?.delivery;
+
+  // delivery sozlanmagan yoki yoqilmagan bo'lsa — ko'rsatma
+  if (!d?.enabled || !visible) return null;
+
+  const isFree = d.free || d.minAmount === 0;
+  const hasMin = !d.free && d.minAmount > 0;
+
+  // Matn: custom bo'lsa shu, yo'qsa avtomatik
+  const text = d.text?.trim() || (
+    isFree
+      ? "Bepul yetkazib berish mavjud! 🚀"
+      : hasMin
+        ? `${money(d.minAmount)} so'mdan bepul yetkazib berish`
+        : "Yetkazib berish xizmati mavjud"
+  );
+
+  const icon = isFree ? "🚚" : "📦";
+  const bg   = isFree
+    ? `linear-gradient(135deg, ${C.green || "#22d474"}18, ${C.green || "#22d474"}08)`
+    : `linear-gradient(135deg, ${C.accent}18, ${C.accent}08)`;
+  const border = isFree ? `${C.green || "#22d474"}35` : `${C.accent}35`;
+  const textColor = isFree ? (C.green || "#16a34a") : C.accent;
+
+  return (
+    <div style={{
+      margin: "10px 14px 0",
+      padding: "11px 14px",
+      borderRadius: 14,
+      background: bg,
+      border: `1.5px solid ${border}`,
+      display: "flex",
+      alignItems: "center",
+      gap: 10,
+      animation: "fadeIn .4s ease",
+      position: "relative",
+    }}>
+      {/* Icon */}
+      <div style={{
+        width: 36, height: 36, borderRadius: 10,
+        background: isFree
+          ? `${C.green || "#22d474"}20`
+          : `${C.accent}20`,
+        display: "flex", alignItems: "center",
+        justifyContent: "center", fontSize: 18,
+        flexShrink: 0,
+      }}>
+        {icon}
+      </div>
+
+      {/* Matn */}
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{
+          fontWeight: 700, fontSize: 13,
+          color: textColor, lineHeight: 1.3,
+        }}>
+          {text}
+        </div>
+        {hasMin && (
+          <div style={{ fontSize: 11, color: C.muted, marginTop: 2 }}>
+            {money(d.minAmount)} so'mdan yuqori buyurtmalarda
+          </div>
+        )}
+        {d.zone && (
+          <div style={{ fontSize: 11, color: C.muted, marginTop: 2 }}>
+            📍 {d.zone}
+          </div>
+        )}
+      </div>
+
+      {/* Yopish */}
+      <button
+        onClick={() => setVisible(false)}
+        aria-label="Yopish"
+        style={{
+          background: "none", border: "none",
+          cursor: "pointer", fontSize: 14,
+          color: C.muted, padding: "2px 4px",
+          flexShrink: 0, lineHeight: 1,
+          opacity: 0.6,
+        }}>
+        ✕
+      </button>
+    </div>
+  );
+}
+
 // ─── BANNER ──────────────────────────────────────────────────────────────────
 function Banner({ shop, C }) {
   const [imgErr, setImgErr] = useState(false);
@@ -1242,6 +1335,7 @@ export default function App() {
           style={{ overflowY:"auto", WebkitOverflowScrolling:"touch" }}>
 
           <Banner shop={shop} C={C}/>
+          <DeliveryBanner shop={shop} C={C}/>
           <ShopInfo shop={shop} C={C}/>
 
           {!searchQuery && (
